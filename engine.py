@@ -4,6 +4,7 @@ import subprocess
 
 import chess
 import chess.engine
+import chess.variant
 
 from configs import EngineConfig, LimitConfig, SyzygyConfig
 
@@ -42,13 +43,34 @@ class Engine:
 
         transport, engine = await chess.engine.popen_uci(engine_config.path, stderr=stderr)
         await cls._configure_engine(engine, engine_config, SyzygyConfig(False, [], 0, False))
-        result = await engine.play(chess.Board(), chess.engine.Limit(time=0.1), info=chess.engine.INFO_ALL)
+        board = cls._get_test_board(engine)
+        result = await engine.play(board, chess.engine.Limit(time=0.1), info=chess.engine.INFO_ALL)
 
         if not result.move:
             raise RuntimeError("Engine could not make a move!")
 
         await engine.quit()
         transport.close()
+
+    @staticmethod
+    def _get_test_board(engine: chess.engine.UciProtocol) -> chess.Board:
+        # Dedicated variant engines (Atomic-Stockfish, Horde-Stockfish) refuse the
+        # standard start position, so test them on a board they actually support.
+        option = engine.options.get("UCI_Variant")
+        variants = [v.lower() for v in (option.var if option is not None and option.var else [])]
+        if variants and "chess" not in variants:
+            board_class = {
+                "atomic": chess.variant.AtomicBoard,
+                "horde": chess.variant.HordeBoard,
+                "antichess": chess.variant.AntichessBoard,
+                "crazyhouse": chess.variant.CrazyhouseBoard,
+                "kingofthehill": chess.variant.KingOfTheHillBoard,
+                "3check": chess.variant.ThreeCheckBoard,
+                "racingkings": chess.variant.RacingKingsBoard,
+            }.get(variants[0])
+            if board_class is not None:
+                return board_class()
+        return chess.Board()
 
     @staticmethod
     async def _configure_engine(
